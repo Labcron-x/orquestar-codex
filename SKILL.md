@@ -1,6 +1,6 @@
 ---
 name: orquestar-codex
-description: Codex orquesta y delega en agentes de CLI (Antigravity/agy, OpenCode, Gemini CLI, Qwen Code, Qoder, MiniMax Code) para ahorrar tokens y trabajar en paralelo. Usar en CUALQUIER proyecto o consulta con trabajo delegable, de código o no: implementar, probar en navegador, crear o revisar documentos (PDF, Word, Excel, PowerPoint), investigar, resumir, revisar código. Divide en tareas, elige agente y modelo (y los cambia o escala si falla), lanza en segundo plano en worktrees, valida con un resumen corto e integra. También al retomar con "$orquestar-codex Lee docs/agentes/ESTADO.md y continúa".
+description: Codex orquesta y delega en agentes de CLI (Antigravity/agy, OpenCode, Gemini CLI, Labcron LLM) para ahorrar tokens y trabajar en paralelo. Usar en CUALQUIER proyecto o consulta con trabajo delegable, de código o no: implementar, probar en navegador, crear o revisar documentos (PDF, Word, Excel, PowerPoint), investigar, resumir, revisar código. Divide en tareas, elige agente y modelo (y los cambia o escala si falla), lanza en segundo plano en worktrees, valida con un resumen corto e integra. También al retomar con "$orquestar-codex Lee docs/agentes/ESTADO.md y continúa".
 ---
 
 # Orquestar agentes con Codex
@@ -23,7 +23,7 @@ Entrada única: `orq <comando> [args]`. Escribe la ruta completa en cada llamada
   `& "$env:ProgramFiles\Git\bin\bash.exe" "$env:USERPROFILE/.codex/skills/orquestar-codex/scripts/orq.sh" <comando> ...`
 - **bash** (Linux, macOS, Git Bash): `bash ~/.codex/skills/orquestar-codex/scripts/orq.sh <comando> ...`
 
-Al empezar la sesión corre `orq actualizar` (git pull de la skill e instala MCP nuevos; avisa si pide reiniciar). Luego,
+Al empezar la sesión corre `orq actualizar` (git pull de la skill, instala los MCP nuevos y, si Labcron LLM está instalado, lo arranca y abre su panel; avisa si pide reiniciar). Luego,
 antes del primer reparto, corre `orq agentes`: muestra instalados, modelos y fortalezas. Si falta alguno, dile al
 usuario el comando de instalación y el login que imprime (no los corras tú: piden cuenta). Para pruebas de navegador,
 los agentes usan el MCP `chrome-devtools` (consola, red, rendimiento) y `playwright` (flujos).
@@ -46,17 +46,17 @@ los agentes usan el MCP `chrome-devtools` (consola, red, rendimiento) y `playwri
 
 ## Repartir
 
-Jerarquía de inteligencia: **Codex (orquestador) > agy / OpenCode / Gemini CLI / Qwen / Qoder / MiniMax Code**.
+Jerarquía de inteligencia: **Codex (orquestador) > agy / OpenCode / Gemini CLI / Labcron**.
 
 | Función | Agente (config: `ORQ_*`) |
 |---|---|
 | **Tareas complejas**: algoritmos, concurrencia, seguridad, dinero, depuración difícil, refactors grandes, backend difícil, arquitectura | `agy` con modelo alto de su escala (`ORQ_COMPLEJO="agy"`); Codex revisa a fondo y, si no sale, lo resuelve Codex |
 | Implementar código y UI, pruebas de navegador | `agy` (`ORQ_IMPLEMENTA`) |
 | En paralelo: comandos libres, migraciones, pruebas, documentos, docs | `opencode` (`ORQ_PARALELO`) |
-| Implementar en paralelo o sin cuota de agy/OpenCode | `qoder`, `mcode` (MiniMax Code: sin sandbox, no usar para lectura delicada) |
+| Implementar en paralelo o sin cuota de agy/OpenCode | `opencode` (`ORQ_PARALELO`), `labcron` |
 | Revisión cruzada del diff de otro agente (`REV-<ID>`, sin editar código) | `opencode` (`ORQ_REVISA`) |
 | Consultas e investigación | `opencode` con Context7 (`ORQ_CONSULTA`) |
-| Se acabó la cuota o están ocupados | `gemini-cli`, `qwen`, `qoder`, `mcode` |
+| Se acabó la cuota o están ocupados | `labcron` (Labcron LLM: rota entre decenas de proveedores gratis; se arranca solo), `gemini-cli` (`codex` solo si es complejo) |
 | Imágenes (ilustraciones, fondos, maquetas) | `agy` (genera imágenes) |
 | Sistemas web con la sesión del usuario (administradores, portales, formularios con login) | **Codex**, no se delega (ver abajo) |
 
@@ -104,8 +104,9 @@ Jerarquía de inteligencia: **Codex (orquestador) > agy / OpenCode / Gemini CLI 
    ```bash
    orq fondo reintentar <ID> "<error concreto>" [modelo|+|-] [agente]
    ```
-   Escalado en `reintentar`: mismo modelo (`-`) una vez → `+` (siguiente modelo de la escala) → otro agente
-   (4.º argumento, mismo worktree) → `agy` con el modelo más alto de su escala → Codex lo resuelve él mismo.
+    Escalado en `reintentar`: mismo modelo (`-`) una vez → `+` (siguiente modelo de la escala) → otro agente gratis
+    (`labcron`, `gemini-cli`; 4.º argumento, mismo worktree) → `agy` con el modelo más alto de su escala → Codex lo
+    resuelve él mismo.
 6. **Integrar:** `orq integrar <ID>` (merge `--no-ff` de `agente/<ID>` en la rama base y limpieza; si hay conflicto
    aborta, lista los archivos y sale con 1). Actualiza el tablero de ESTADO.md. Para conservar el worktree, usa
    `orq integrar <ID> --sin-limpiar`.

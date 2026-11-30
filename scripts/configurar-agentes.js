@@ -52,7 +52,7 @@ const VERIFICACION = ["git status", "git diff", "git log", "npm test", "npm run 
   "pytest", "python -m pytest", "go test ./...", "cargo test", "dotnet test"];
 const hecho = [];
 
-// mcpServers {command,args} — formato de agy, Gemini CLI y Qwen.
+// mcpServers {command,args} — formato de agy y Gemini CLI.
 function mcpServers(p, nombre) {
   const j = leerJsonc(p); j.mcpServers = j.mcpServers || {};
   let n = 0; for (const [k, v] of Object.entries(MCP)) if (!j.mcpServers[k]) { j.mcpServers[k] = v; n++; }
@@ -90,13 +90,24 @@ if (hay("opencode")) {
   // opciones o subcomandos que pueden ir en cualquier lugar → "*--force-reset*".
   const patron = c => c.startsWith("-") || c.includes("prisma") || c === "vercel" ? `*${c}*` : c.includes(" ") ? `${c}*` : `${c} *`;
   for (const c of DENY) { const k = patron(c); if (!j.permission.bash[k]) { j.permission.bash[k] = "deny"; n++; } }
+  // Labcron LLM (agente "labcron"): router OpenAI-compatible local; la clave queda en el entorno, nunca en el archivo.
+  j.provider = j.provider || {};
+  if (!j.provider.labcron) {
+    const base = (process.env.LABCRON_URL || "http://localhost:3001").replace(/\/+$/, "") + "/v1";
+    const rutas = ["auto", "auto:fast", "auto:balanced", "auto:smart", "auto:reliable", "auto:coding"];
+    j.provider.labcron = {
+      npm: "@ai-sdk/openai-compatible", name: "Labcron LLM",
+      options: { baseURL: base, apiKey: "{env:LABCRON_KEY}" },
+      models: Object.fromEntries(rutas.map(m => [m, { name: `Labcron ${m}`, tool_call: true }])),
+    };
+    n++;
+  }
   if (!j.$schema) j.$schema = "https://opencode.ai/config.json";
   if (n) { escribir(p, j); hecho.push(`opencode: ${n} cambios en ${p}`); }
   skillDocumentos(path.join(dir, "skills"), "opencode");
 }
-// Gemini CLI y Qwen Code
+// Gemini CLI
 if (hay("gemini")) mcpServers(path.join(HOME, ".gemini", "settings.json"), "gemini-cli");
-if (hay("qwen")) mcpServers(path.join(HOME, ".qwen", "settings.json"), "qwen");
 // Codex, el orquestador (TOML): agrega bloques [mcp_servers.x] que falten.
 if (hay("codex")) {
   const p = path.join(process.env.CODEX_HOME || path.join(HOME, ".codex"), "config.toml"); let s = existe(p) ? fs.readFileSync(p, "utf8") : "", n = 0;

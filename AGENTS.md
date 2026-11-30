@@ -3,7 +3,7 @@
 Trabajas en un worktree de git, en la rama `agente/<ID>`. Tu tarea está en `docs/agentes/tareas/<ID>.md`.
 
 Este repo es una skill de **Codex CLI** (`orquestar-codex`): Codex orquesta y delega en agentes de CLI (agy, OpenCode,
-Gemini CLI, Qwen). Es un derivado de `claude-orquestador` (donde orquestaba Claude Code) y debe poder convivir en la
+Gemini CLI, Labcron). Es un derivado de `claude-orquestador` (donde orquestaba Claude Code) y debe poder convivir en la
 misma PC con esa versión sin tocar nada de ella: nada en `~/.claude/`, ni `~/.config/orquestar-agentes/`.
 
 ## Reglas

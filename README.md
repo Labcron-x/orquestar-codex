@@ -1,8 +1,10 @@
 # orquestar-codex
 
+`4 agentes de IA` · `trabajo en paralelo` · `instalación en 2 comandos`
+
 Skill de Codex derivada de claude-orquestador: aquí el que orquesta es Codex. Codex reparte el trabajo pesado y paralelo
-entre agentes de CLI: Antigravity (`agy`), OpenCode, Gemini CLI, Qwen Code, Qoder y MiniMax Code (`mcode`), o cualquier
-otro que agregues. Codex piensa, reparte, valida e integra; los agentes hacen el trabajo, varios a la vez.
+entre agentes de CLI: Antigravity (`agy`), OpenCode, Gemini CLI y Labcron LLM (`labcron`), o cualquier otro que agregues.
+Codex piensa, reparte, valida e integra; los agentes hacen el trabajo, varios a la vez.
 
 Puedes orquestar todo lo que saben hacer esas IA: programar, revisar código, probar en el navegador, **trabajar en
 sistemas web con tu usuario** (llenar formularios o cargar registros en un administrador), crear documentos de oficina,
@@ -22,6 +24,8 @@ bash ~/.codex/skills/orquestar-codex/instalar.sh
 
 - Codex CLI, si falta.
 - Dos agentes, si faltan: OpenCode y Gemini CLI. Los demás se eligen con `--agentes` (abajo).
+- El router **Labcron LLM** (`labcron`), obligatorio: se instala siempre, ya no existe `--sin-labcron`, y si falla la
+  instalación termina con error.
 - En cada CLI de agente: los MCP Playwright, Chrome DevTools y Context7, y las reglas que bloquean push, borrados,
   publicación y despliegues.
 - La guía de documentos como skill de agy y OpenCode. Es un archivo de texto: no instala ningún programa.
@@ -33,22 +37,22 @@ bash ~/.codex/skills/orquestar-codex/instalar.sh
 
 | Opción | Qué agrega | Espacio aprox. |
 |---|---|---|
-| `--agentes "..."` | Elige los agentes en lugar de los dos por defecto: `agy opencode gemini-cli qwen qoder mcode`. `agy` no se instala por npm: el instalador avisa que lo bajes de la web de Antigravity | según el agente |
+| `--agentes "..."` | Elige los agentes en lugar de los dos por defecto: `agy opencode gemini-cli`. `agy` no se instala por npm: el instalador avisa que lo bajes de la web de Antigravity | según el agente |
 | `--documentos` | Librerías de Python (pypdf, python-docx, openpyxl, python-pptx, pandas, markitdown), pandoc y el MCP markitdown. Con eso los agentes leen y crean PDF, Word, Excel y PowerPoint | ~500 MB |
 | `--libreoffice` | Todo lo de `--documentos` más LibreOffice. Solo hace falta para pasar documentos a PDF y recalcular fórmulas de Excel; sin él, el agente entrega el archivo y anota en su reporte lo que no pudo convertir | ~500 MB + ~800 MB |
 
 Ejemplos:
 
 ```bash
-bash ~/.codex/skills/orquestar-codex/instalar.sh --agentes "agy opencode gemini-cli qoder"   # solo programar
+bash ~/.codex/skills/orquestar-codex/instalar.sh --agentes "agy opencode gemini-cli"        # solo programar
 bash ~/.codex/skills/orquestar-codex/instalar.sh --documentos                                # además, documentos
 ```
 
 Se puede correr varias veces (por ejemplo, para sumar una opción después): solo agrega lo que falta y respalda cada
 archivo que toca como `*.bak-orq`.
 
-Después inicia sesión una vez en cada CLI que instalaste: `codex login`, `gemini`, `agy`, `qodercli login`,
-`mcode login` (`qwen` solo con API key de pago). OpenCode con modelos `opencode/*` no lo pide.
+Después inicia sesión una vez en cada CLI que instalaste: `codex login`, `gemini`, `agy`. OpenCode con modelos
+`opencode/*` no lo pide.
 
 ### Convive con claude-orquestador
 
@@ -59,6 +63,37 @@ en la misma máquina sin interferir entre sí:
   trabajador nunca la carga;
 - los dos instaladores configuran igual los CLI de agentes (mismos MCP y reglas; solo agregan lo que falta);
 - los prompts llevan la marca `[orq-codex <repo>/<ID>]`, así el vigilante de uno no detiene agentes del otro.
+
+## Cómo conectar Codex
+
+Codex es el orquestador y hace las tareas complejas. Usa **A o B para orquestar**; C es solo un respaldo gratis.
+
+**A. Cuenta ChatGPT** (recomendada para orquestar):
+
+```bash
+codex login
+```
+
+**B. API key de OpenAI** (recomendada para orquestar):
+
+```bash
+codex login --with-api-key
+```
+
+Pega la clave `sk-...` cuando la pida.
+
+**C. Router Labcron gratis** (respaldo, no para orquestar): necesita `LABCRON_KEY` en el entorno. En Windows Git Bash se
+guarda con:
+
+```bash
+setx LABCRON_KEY <clave>
+```
+
+Y se usa con:
+
+```bash
+codex --profile labcron
+```
 
 ## Usar
 
@@ -87,7 +122,7 @@ revisa lo que entregan y te informa.
 
 | Qué | Quién lo hace | Ejemplo |
 |---|---|---|
-| **Programar**: implementar, corregir, refactorizar, escribir pruebas | agy, OpenCode, Qoder o MiniMax, cada uno en su copia del repo (worktree); Codex valida e integra | `$orquestar-codex Agrega el login con Google y sus pruebas` |
+| **Programar**: implementar, corregir, refactorizar, escribir pruebas | agy, OpenCode o Labcron, cada uno en su copia del repo (worktree); Codex valida e integra | `$orquestar-codex Agrega el login con Google y sus pruebas` |
 | **Revisar código** sin tocar nada (modo lectura) | un agente distinto del que lo escribió | `$orquestar-codex Revisa el último cambio del carrito` |
 | **Probar en el navegador** tu app o páginas públicas: recorrer flujos, capturas, errores de consola, red, rendimiento, vista móvil | agy u OpenCode con Playwright y Chrome DevTools, en un navegador propio | `$orquestar-codex Revisa en móvil que el inicio no tenga errores de consola` |
 | **Trabajar en un sistema con tu usuario**: administradores, portales, formularios con login (por ejemplo, cargar y corregir las carreras de un campus en el administrador del portal) | **Codex** con Chrome DevTools: abre una ventana, tú inicias sesión ahí y él llena, guarda y verifica. En paralelo, los agentes preparan lo que no necesita sesión: comparar listas, armar los datos, revisar la página pública | `$orquestar-codex Carga en el administrador del portal las carreras de chiclayo.json y verifica` |
@@ -153,7 +188,7 @@ Límite de ChatGPT (plan team): 24 % de la ventana de 5 h (se renueva 14:58) · 
 | Ejec. / Fallos | Veces que se usó ese agente y modelo, y cuántas terminaron con error o detenidas por el vigilante |
 | Entrada / Caché | Tokens que leyó el modelo; Caché es la parte que salió de caché (más barata o gratis) |
 | Salida / Razon. | Tokens que escribió y tokens de razonamiento interno |
-| Costo US$ | Solo si el CLI lo informa (OpenCode sí; Qwen y Qoder si lo dan). `—` = el CLI no lo informa. No se estiman precios |
+| Costo US$ | Solo si el CLI lo informa (OpenCode sí). `—` = el CLI no lo informa. No se estiman precios |
 | Codex | Tokens por modelo de todas las sesiones de Codex de esta PC (también otros proyectos) y % usado del límite de ChatGPT |
 
 - `orq resumen <ID>` muestra además el consumo de esa tarea.
@@ -190,7 +225,7 @@ Por ahora no hay skills adicionales en el equipo. Para crear una: `orq nueva-ski
 | `skills/<nombre>/` | Otras skills del equipo (se instalan con `orq instalar-skills`) |
 | `plantillas/skill/` | Esqueleto de una skill nueva (`orq nueva-skill`) |
 | `ORQUESTACION.md` | Referencia: agentes, modelos, scripts, tipos de tarea, documentos, problemas |
-| `agentes/*.sh` | Un adaptador por CLI (`agy`, `opencode`, `gemini-cli`, `qwen`, `qoder`, `mcode`) |
+| `agentes/*.sh` | Un adaptador por CLI (`agy`, `opencode`, `gemini-cli`, `labcron`) |
 | `scripts/` | `orq.sh`, scripts de agentes, fondo, esperar, resumen, consumo, limpiar y configuración |
 | `plantillas/` | `AGENTS.md`, `ESTADO.md` y tarea para cada repo |
 | `guias/documentos.md` | Guía de PDF/Word/Excel/PowerPoint para los agentes |
@@ -198,7 +233,7 @@ Por ahora no hay skills adicionales en el equipo. Para crear una: `orq nueva-ski
 ## Créditos
 
 Derivado de `claude-orquestador` (donde orquestaba Claude Code).
-El modo lectura, el esquema de revisión y los adaptadores de Qoder y MiniMax Code están inspirados en
+El modo lectura y el esquema de revisión están inspirados en
 [delegate-skills](https://github.com/amElnagdy/delegate-skills) (MIT, Ahmed Mohammed).
 
 ## Contribuir

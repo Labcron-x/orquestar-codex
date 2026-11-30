@@ -10,7 +10,18 @@ for f in "$DIR_SKILL"/agentes/*.sh; do
   echo "■ $n — $estado"
   echo "  por defecto: ${MODELO_DEF:-el del CLI} · escala (+): ${ESCALA:-sin definir}"
   echo "  fuerte en: $FUERTE"
-  [ -n "${1:-}" ] && [ "$estado" = instalado ] && { echo "  modelos:"; agente_modelos 2>&1 | grep -v autotitle | sed 's/^/    /' | head -40; }
+  if [ "$n" = labcron ]; then
+    if [ -n "${1:-}" ]; then
+      echo "  router:"
+      bash "$DIR_SCRIPTS/labcron-llm.sh" estado 2>&1 | sed 's/^/    /'
+    else
+      echo "  router: estado bajo demanda (agentes.sh labcron)"
+    fi
+  fi
+  if [ -n "${1:-}" ] && [ "$estado" = instalado ] && [ "$n" != labcron ]; then
+    echo "  modelos:"
+    agente_modelos 2>&1 | grep -v autotitle | sed 's/^/    /' | head -40
+  fi
 done
 echo "Config personal: $CONFIG $([ -f "$CONFIG" ] && echo '(existe)' || echo '(no existe: ver config.ejemplo)')"
 if command -v codex >/dev/null 2>&1; then

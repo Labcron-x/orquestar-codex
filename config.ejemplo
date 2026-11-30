@@ -20,12 +20,12 @@ ORQ_CONSULTA="opencode"       # preguntas sin repo (orq consultar)
 # OPENCODE_ESCALA="opencode/big-pickle opencode/deepseek-v4.1-flash-free opencode/glm-5.3-flash-free"
 # GEMINI_CLI_MODELO="gemini-3.8-flash"  # vacío = el del CLI (Auto, suele dar 503 en cuota gratis)
 # GEMINI_CLI_ESCALA=""
-# QWEN_MODELO=""
-# QWEN_ESCALA=""
-# QODER_MODELO=""                       # modelo de Qoder CLI (ver qodercli --list-models)
-# QODER_ESCALA=""                       # escala de modelos para reintentos con "+" en Qoder
-# MCODE_MODELO=""                       # modelo de MiniMax Code (minimax/<modelo>)
-# MCODE_ESFUERZO=""                     # nivel de esfuerzo/razonamiento para MiniMax Code
+# LABCRON_MODELO="labcron/auto:balanced"                    # ruta/modelo por defecto del router
+# LABCRON_ESCALA="labcron/auto:balanced labcron/auto:reliable labcron/auto:fast labcron/auto:smart"  # escala para "+"
+# LABCRON_URL="http://localhost:3001"                       # URL local del router
+# LABCRON_KEY=""                                            # clave unificada del panel (guardar con labcron-llm.sh clave)
+# LABCRON_LLM_DIR="$HOME/labcron-llmapi"                   # carpeta local del router
+# LABCRON_PANEL="1"                                         # 0 para no abrir el panel al actualizar/instalar
 
 # ── Permisos (decisión de cada persona) ───────────────────────────────────────────
 # Por defecto los agentes editan archivos pero piden permiso para comandos, y en modo
@@ -34,5 +34,3 @@ ORQ_CONSULTA="opencode"       # preguntas sin repo (orq consultar)
 # AGY_FLAGS="--dangerously-skip-permissions"   # OJO: agy ignora entonces su lista deny
 # OPENCODE_FLAGS="--auto"                      # aprueba todo lo que no esté en su lista deny
 # GEMINI_CLI_APROBACION="yolo"                 # auto_edit (defecto) | yolo
-# QWEN_APROBACION="auto"                       # auto (defecto: un clasificador decide) | yolo
-# QODER_PERMISOS="auto"                        # permisos de Qoder CLI (auto | default)

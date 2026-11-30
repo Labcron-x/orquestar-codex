@@ -2,7 +2,7 @@
 # Instala la skill orquestar-codex para una persona del equipo. Se corre en su propia terminal (bash / Git Bash):
 #
 #   git clone <url> ~/.codex/skills/orquestar-codex
-#   bash ~/.codex/skills/orquestar-codex/instalar.sh [--agentes "agy opencode gemini-cli qwen qoder mcode"] [--documentos] [--libreoffice]
+#   bash ~/.codex/skills/orquestar-codex/instalar.sh [--agentes "agy opencode gemini-cli"] [--documentos] [--libreoffice]
 # Si defines CODEX_HOME, clona en "$CODEX_HOME/skills/orquestar-codex".
 #
 # Hace: instala los CLI de agentes que falten; con --documentos, las librerías de Python y pandoc (~500 MB);
@@ -14,17 +14,19 @@ DIR_SKILL=$(cd "$(dirname "$0")" && pwd)
 AGENTES="opencode gemini-cli"
 DOCUMENTOS=0
 LIBREOFFICE=0
+LABCRON_ERROR=0
 while [ $# -gt 0 ]; do
   case $1 in
     --agentes) [ $# -ge 2 ] || { echo 'Falta el valor de --agentes'; exit 2; }; AGENTES=$2; shift 2 ;;
     --documentos) DOCUMENTOS=1; shift ;;
     --libreoffice) DOCUMENTOS=1; LIBREOFFICE=1; shift ;;
+    --sin-labcron) echo "AVISO: --sin-labcron ya no existe; Labcron LLM es obligatorio"; shift ;;
     *) echo "Opción desconocida: $1"; exit 2 ;;
   esac
 done
 for a in $AGENTES; do
-  case $a in agy|opencode|gemini-cli|qwen|qoder|mcode) ;;
-    *) echo "Agente desconocido: $a. Disponibles: agy opencode gemini-cli qwen qoder mcode"; exit 2 ;;
+  case $a in agy|opencode|gemini-cli) ;;
+    *) echo "Agente desconocido: $a. Disponibles: agy opencode gemini-cli"; exit 2 ;;
   esac
 done
 paso() { printf '\n\033[1m▸ %s\033[0m\n' "$1"; }
@@ -65,11 +67,6 @@ for a in $AGENTES; do
   case $a in
     opencode)   if falta opencode; then npm i -g opencode-ai || exit 3; fi ;;
     gemini-cli) if falta gemini; then npm i -g @google/gemini-cli || exit 3; fi ;;
-    qwen)       if falta qwen; then npm i -g @qwen-code/qwen-code || exit 3; fi ;;
-    qoder)      if falta qodercli; then npm i -g @qoder-ai/qodercli || exit 3; fi ;;
-    mcode)      if ! { [ -x "${MCODE_CLI:-$HOME/.minimax-code/bin/mcode}" ] || command -v "${MCODE_CLI:-mcode}" >/dev/null 2>&1; }; then
-                  npm i -g @minimax-ai/code || exit 3
-                fi ;;
     agy)        falta agy && falta agy.exe && echo "agy: instala Antigravity CLI desde la web de Google Antigravity (no va por npm)." ;;
   esac
 done
@@ -102,6 +99,51 @@ if [ -f "$CONFIG" ]; then echo "Ya existe: $CONFIG"
 else mkdir -p "$(dirname "$CONFIG")" && cp "$DIR_SKILL/config.ejemplo" "$CONFIG" && echo "Creada: $CONFIG (revisa la sección de permisos)"; fi
 command -v setx >/dev/null && setx PYTHONUTF8 1 >/dev/null 2>&1
 
+paso "Router Labcron LLM (obligatorio: decenas de proveedores gratis tras un solo endpoint)"
+if bash "$DIR_SKILL/scripts/labcron-llm.sh" instalar; then LABCRON_OK=1
+else
+  LABCRON_ERROR=1
+  echo "ERROR: el router no quedó listo. Reintenta con: bash $DIR_SKILL/scripts/labcron-llm.sh instalar"
+fi
+
+paso "Codex con el router Labcron"
+CODEX_CFG=${CODEX_HOME:-$HOME/.codex}/config.toml
+mkdir -p "$(dirname "$CODEX_CFG")"
+FALTA_PROV=0
+FALTA_PROFILE=0
+if [ -f "$CODEX_CFG" ]; then
+  grep -q '^\[model_providers\.labcron\]' "$CODEX_CFG" || FALTA_PROV=1
+  grep -q '^\[profiles\.labcron\]' "$CODEX_CFG" || FALTA_PROFILE=1
+else
+  FALTA_PROV=1
+  FALTA_PROFILE=1
+fi
+if [ "$FALTA_PROV" = 1 ] || [ "$FALTA_PROFILE" = 1 ]; then
+  if [ -f "$CODEX_CFG" ]; then cp "$CODEX_CFG" "$CODEX_CFG.bak-orq"; fi
+  if [ "$FALTA_PROV" = 1 ]; then
+    cat >> "$CODEX_CFG" <<'EOF'
+
+[model_providers.labcron]
+name = "Labcron LLM"
+base_url = "http://localhost:3001/v1"
+env_key = "LABCRON_KEY"
+wire_api = "responses"
+EOF
+    echo "Agregado [model_providers.labcron] a $CODEX_CFG"
+  fi
+  if [ "$FALTA_PROFILE" = 1 ]; then
+    cat >> "$CODEX_CFG" <<'EOF'
+
+[profiles.labcron]
+model_provider = "labcron"
+model = "auto:smart"
+EOF
+    echo "Agregado [profiles.labcron] a $CODEX_CFG"
+  fi
+else
+  echo "Codex ya tiene el router Labcron en $CODEX_CFG"
+fi
+
 paso "Skills del equipo (skills/*)"
 bash "$DIR_SKILL/scripts/instalar-skills.sh"
 
@@ -112,9 +154,6 @@ cat <<'EOF'
 Falta solo iniciar sesión una vez en cada CLI que vayas a usar (en tu terminal):
   opencode auth login   (opcional: los modelos opencode/* gratis no lo piden)
   gemini                (en la carpeta que contiene tus repos: Login with Google + Trust parent folder)
-  qwen                  (opcional y de pago: QwenCloud o Third-party con API key)
-  qodercli login        (o QODER_PERSONAL_ACCESS_TOKEN)
-  mcode login           (o mcode login --region global)
   codex login           (cuenta de ChatGPT)
   agy                   (cuenta de Google)
 Después abre Codex en modo seguro:
@@ -125,3 +164,15 @@ Documentos opcionales: vuelve a correr instalar.sh con --documentos (librerías 
 --libreoffice (lo mismo más LibreOffice, ~800 MB más, para pasar a PDF y recalcular fórmulas de Excel).
 Escribe: $orquestar-codex <lo que quieres hacer>
 EOF
+if [ "${LABCRON_OK:-0}" = 1 ]; then
+  cat <<EOF
+
+Router Labcron LLM corriendo en http://localhost:3001. Para activarlo (una vez):
+  1. En el panel que se abre ahora: crea tu cuenta local y en Keys agrega keys gratis de proveedores.
+  2. Copia la clave unificada (freellmapi-...) y guárdala:
+       bash $DIR_SKILL/scripts/labcron-llm.sh clave <clave>
+  3. Comprueba: bash $DIR_SKILL/scripts/labcron-llm.sh prueba
+EOF
+  bash "$DIR_SKILL/scripts/labcron-llm.sh" panel >/dev/null 2>&1
+fi
+if [ "$LABCRON_ERROR" = 1 ]; then exit 1; fi

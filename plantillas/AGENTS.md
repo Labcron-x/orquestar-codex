@@ -1,4 +1,4 @@
-# Instrucciones para agentes (agy, OpenCode, Gemini CLI, Qwen, Qoder, MiniMax Code)
+# Instrucciones para agentes (agy, OpenCode, Gemini CLI, Labcron)
 
 Trabajas en un worktree de git, en la rama `agente/<ID>`. Tu tarea está en `docs/agentes/tareas/<ID>.md`.
 

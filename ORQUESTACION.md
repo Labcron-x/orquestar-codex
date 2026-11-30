@@ -9,32 +9,25 @@ Cada agente es un adaptador en `agentes/<nombre>.sh`; `orq agentes` muestra cuá
 | `agy` | Antigravity CLI | Google | código, UI, navegador | edita; comandos solo exactos de su lista → `AGY_FLAGS="--dangerously-skip-permissions"` (ignora su deny) |
 | `opencode` | `opencode` | ninguna (modelos `opencode/*` gratis) | comandos libres, pruebas, docs, investigación | todo salvo deny; `OPENCODE_FLAGS="--auto"` evita preguntas |
 | `gemini-cli` | `gemini` | Google (gratis) | contexto largo, reemplazo de agy | `auto_edit` → `GEMINI_CLI_APROBACION=yolo` |
-| `qwen` | `qwen` | API key de pago (la cuota gratis terminó en 2026-04) | código en paralelo | `auto` (clasificador) → `QWEN_APROBACION=yolo` |
-| `qoder` | `qodercli` (`@qoder-ai/qodercli`) | Qoder (`qodercli login` o token) | código en paralelo, soporte | `auto` → `QODER_PERMISOS` |
-| `mcode` | `mcode` (`@minimax-ai/code`) | MiniMax (`mcode login` o `--region global`) | código en paralelo, modelos MiniMax | `smart` (sin sandbox: aprueba escrituras y borrados; contención por worktree y push bloqueado) |
 
-Alias aceptados: `gemini`/`antigravity` → `agy`, `oc` → `opencode`, `gcli` → `gemini-cli`, `qodercli`/`qoder-cli` → `qoder`, `minimax`/`minimax-code` → `mcode`.
+Alias aceptados: `gemini`/`antigravity` → `agy`, `oc` → `opencode`, `gcli` → `gemini-cli`.
 
 **Modo lectura de los agentes:** una tarea con `**Modo:** lectura` (o prefijos `REV-`/`INV-`) lanza al agente en su modo de solo lectura real:
 - `agy`: `--mode plan`
 - `opencode`: agente `plan`
-- `gemini-cli` y `qwen`: `--approval-mode plan`
-- `qoder`: `--permission-mode plan`
-- `mcode`: no tiene modo plan nativo; recibe un aviso de solo lectura y queda la alarma.
+- `gemini-cli`: `--approval-mode plan`
 
 Al terminar, si cambió algo en el worktree sale `ALERTA: modo lectura violado: <archivos>` y esos cambios no se guardan. El reporte es la respuesta final del agente (lo escribe el script). Usar lectura para revisiones cruzadas, investigación y auditorías; escritura para implementar.
 
 **Agregar otro agente** (Aider, Cursor CLI, Crush, Goose...): crea `agentes/<nombre>.sh` copiando uno existente.
 Define `BIN`, `MODELO_DEF`, `ESCALA`, `INSTALAR`, `LOGIN`, `FUERTE` y las funciones `agente_lanzar <prompt> <modelo>`,
 `agente_reintentar <prompt> <modelo> <sesión>` y `agente_modelos`. La salida va a un registro; `extraer.js` ya entiende
-JSON de agy, OpenCode, Gemini CLI, Qwen, Qoder, MiniMax Code, Codex y el `stream-json` de Claude (si no, toma el texto final).
+JSON de agy, OpenCode, Gemini CLI, Codex y el `stream-json` de Claude (si no, toma el texto final).
 
 **Seguridad:** `lanzar` deja el `pushurl` de cada remoto del worktree en `no-push://...`, así que un push falla
 aunque el agente corra cualquier comando, y `resumen` marca **ALERTA** si lo intentó. Las reglas deny (git push,
 merge, rebase, reset --hard, clean, worktree, rm -rf, publish, prisma reset, ssh, scp, vercel, gh) están en agy y
 OpenCode; **agy con `--dangerously-skip-permissions` no las respeta** (probado), por eso existe el bloqueo de push.
-MiniMax Code (`mcode`) opera **sin sandbox**: su permiso `smart` aprueba escrituras y borrados sin preguntar; el worktree
-aislado y el push bloqueado son la contención (no usarlo para tareas en modo lectura delicadas).
 
 **agy sin el flag:** en modo `-p` solo acepta el **comando exacto** de su lista: `command(npm test)` deja pasar
 `npm test`, no `npm test src`. Un comando sin regla corta toda la ejecución. `instalar.sh` agrega los comandos de
@@ -53,9 +46,8 @@ verificación habituales.
 - Modelo al lanzar: 3.er argumento de `lanzar` (`-` = el de por defecto).
 - Al reintentar: `+` sube al siguiente de `ESCALA`, un nombre lo fija, `-` repite. Con un 4.º argumento cambia de
   agente y el nuevo retoma el mismo worktree.
-- Por defecto y escalas, por persona: `~/.config/orquestar-codex/config` (`AGY_MODELO`, `AGY_ESCALA`, `QODER_MODELO`, `MCODE_MODELO`, ...).
-- Los nombres cambian: `orq agentes <agente>` lista los disponibles. Modelos de Qoder con `qodercli --list-models`
-  (`QODER_MODELO`, `QODER_ESCALA`). Modelos de MiniMax Code: `minimax/<modelo>` (`MCODE_MODELO`, `MCODE_ESFUERZO`).
+- Por defecto y escalas, por persona: `~/.config/orquestar-codex/config` (`AGY_MODELO`, `AGY_ESCALA`, ...).
+- Los nombres cambian: `orq agentes <agente>` lista los disponibles.
 
 ## 3. Scripts
 
@@ -118,7 +110,7 @@ Desde el repo. En `..` quedan `wt-<repo>-<ID>/` y `<repo>-<ID>.{jsonl,meta,setup
 
 **Consumo:** cada intento y consulta agrega tokens y, si viene informado, costo en
 `~/.local/share/orquestar-codex/consumo.jsonl`. `ORQ_CONSUMO` cambia esa ruta; `ORQ_CONSUMO=off` desactiva el registro.
-El costo solo aparece si el CLI lo informa (OpenCode, Qwen/Qoder); el formato de MiniMax sigue sin confirmar.
+El costo solo aparece si el CLI lo informa (OpenCode).
 No hay tabla de precios. Codex se lee de `${CODEX_HOME:-~/.codex}/sessions/`: se cuentan los incrementos de tokens
 por modelo en sesiones modificadas en el periodo, incluidas las de otros proyectos de esta PC.
 
