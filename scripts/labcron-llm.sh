@@ -8,7 +8,8 @@
 #      labcron-llm.sh clave <clave> guarda la clave unificada en tu config personal (la comprueba si el router está arriba)
 #      labcron-llm.sh configurar    agrega el proveedor "labcron" a OpenCode
 #      labcron-llm.sh prueba        estado + una llamada real a /v1/chat/completions
-#      labcron-llm.sh actualizar    git pull del router, recompila y reinicia
+#      labcron-llm.sh actualizar    sincroniza el router con GitHub, recompila y reinicia
+#      con LABCRON_LLM_DESARROLLO=1 nunca toca una copia del router con cambios propios
 set -u
 source "$(dirname "$0")/comun.sh" ""
 URL=${LABCRON_URL:-${FREELLM_URL:-http://localhost:3001}}; URL=${URL%/}
@@ -21,7 +22,18 @@ LOG="$DIR/labcron.log"
 MODELO=${LABCRON_MODELO:-labcron/auto:balanced}; MODELO=${MODELO#labcron/}
 WIN=""; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; esac
 
-vivo() { [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$URL/v1/models" 2>/dev/null)" != 000 ]; }
+vivo() {
+  local respuesta codigo origen destino puerto modo=${1:-}
+  [ "$modo" = local ] && set -- --noproxy '*'
+  respuesta=$(curl -s -m 5 "$@" -w '\n%{http_code} %{local_ip} %{remote_ip} %{remote_port}' "$URL/v1/openapi.json" 2>/dev/null) || return 1
+  read -r codigo origen destino puerto <<< "${respuesta##*$'\n'}"
+  [ "$codigo" = 200 ] || return 1
+  # Para detener un PID local, la respuesta tiene que venir de este equipo y puerto.
+  if [ "$modo" = local ]; then
+    [ "$origen" = "$destino" ] && [ "$puerto" = "$PUERTO" ] || return 1
+  fi
+  grep -Eq '"title"[[:space:]]*:[[:space:]]*"(Labcron|FreeLLMAPI)"' <<< "${respuesta%$'\n'*}"
+}
 # El panel carga de verdad: la página pide su JS principal y el servidor lo entrega como JavaScript
 # (si falta, el servidor devuelve HTML y el navegador muestra una pantalla en blanco).
 panel_ok() {
@@ -32,13 +44,13 @@ panel_ok() {
   case $tipo in 200\ *javascript*) return 0 ;; *) return 1 ;; esac
 }
 
-# ── Node 20-24 (el router usa better-sqlite3 nativo y no acepta Node 25+) ─────────
+# ── Node portátil (el router usa better-sqlite3 nativo y no acepta Node 25+) ─────
 node_valido() { local v; v=$("$1" -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/'); [ -n "$v" ] && [ "$v" -ge 20 ] && [ "$v" -le 24 ]; }
 buscar_node() {  # deja en NODE_BIN la carpeta con node/npm usable, o vacío
   NODE_BIN=""
   local n d
-  n=$(command -v node) && node_valido "$n" && { NODE_BIN=$(dirname "$n"); return 0; }
   for d in "$NODE_DIR"/node-v2*/ "$NODE_DIR"/node-v2*/bin/; do
+    [ -f "$d/npm" ] || continue
     for n in "$d/node.exe" "$d/node"; do [ -f "$n" ] && node_valido "$n" && { NODE_BIN=${d%/}; return 0; }; done
   done
   return 1
@@ -47,8 +59,8 @@ descargar_node() {
   local so arq ext v nombre sha
   case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) so=win; ext=zip ;; Darwin) so=darwin; ext=tar.gz ;; *) so=linux; ext=tar.xz ;; esac
   case "$(uname -m)" in arm64|aarch64) arq=arm64 ;; *) arq=x64 ;; esac
-  v=$(curl -fsS https://nodejs.org/dist/index.json | node_cualquiera -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).find(r=>r.version.startsWith("v22.")).version))') \
-    || { echo "No pude consultar nodejs.org"; return 1; }
+  v=$(curl -fsS https://nodejs.org/dist/index.json | grep -oE '"version"[[:space:]]*:[[:space:]]*"v22\.[0-9]+\.[0-9]+"' | head -1 | sed -E 's/.*"(v22\.[0-9]+\.[0-9]+)"$/\1/')
+  [ -n "$v" ] || { echo "No pude consultar nodejs.org"; return 1; }
   nombre="node-$v-$so-$arq.$ext"
   echo "Descargando Node $v portátil en $NODE_DIR (no toca tu Node instalado)..."
   mkdir -p "$NODE_DIR" && cd "$NODE_DIR" || return 1
@@ -59,20 +71,67 @@ descargar_node() {
   case $ext in zip) unzip -q -o "$nombre" ;; *) tar -xf "$nombre" ;; esac
   rm -f "$nombre"; cd - >/dev/null || true
 }
-# Para leer JSON basta cualquier node (también el 25+).
-node_cualquiera() { if command -v node >/dev/null; then node "$@"; else "$NODE_BIN/node" "$@"; fi; }
 con_node() { PATH="$NODE_BIN:$PATH" "$@"; }
+# Para configurar los agentes y leer JSON basta cualquier Node.
+node_cualquiera() { if command -v node >/dev/null; then node "$@"; else buscar_node && con_node node "$@"; fi; }
+
+recompilar_si_cambio_node() {
+  local version
+  version=$(con_node node -v) || return 1
+  [ "$(cat "$DIR/.labcron-node" 2>/dev/null)" = "$version" ] && return 0
+  ( cd "$DIR" && con_node npm rebuild better-sqlite3 ) >> "$DIR/instalacion.log" 2>&1 \
+    || { echo "No pude recompilar better-sqlite3 para el Node del router. Corre: bash $DIR_SCRIPTS/labcron-llm.sh actualizar"; return 1; }
+  printf '%s\n' "$version" > "$DIR/.labcron-node"
+}
+
+fijar_puerto() {
+  local archivo="$DIR/.env" patron='^[[:blank:]]*(export[[:blank:]]+)?PORT[[:blank:]]*='
+  if grep -Eq "$patron" "$archivo" 2>/dev/null; then
+    local editar=(-i)
+    case $OSTYPE in darwin*|*bsd*) editar+=('') ;; esac
+    sed -E "${editar[@]}" "s/$patron.*/PORT=$PUERTO/" "$archivo"
+  else
+    ( umask 077; printf '\nPORT=%s\n' "$PUERTO" >> "$archivo" )
+  fi
+}
 
 # ── Arrancar / detener ──────────────────────────────────────────────────────────
+pids_puerto() {
+  if [ -n "$WIN" ]; then
+    powershell.exe -NoProfile -Command "Get-NetTCPConnection -LocalPort $PUERTO -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess" 2>/dev/null | tr -d '\r'
+  else
+    lsof -ti "tcp:$PUERTO" -sTCP:LISTEN 2>/dev/null
+  fi | sort -u
+}
+
+ocupante() {
+  local pid nombre
+  pid=$(pids_puerto | head -1)
+  [ -n "$pid" ] || return 0
+  if [ -n "$WIN" ]; then
+    nombre=$(powershell.exe -NoProfile -Command "(Get-Process -Id $pid -ErrorAction SilentlyContinue).ProcessName" 2>/dev/null | tr -d '\r')
+  else
+    nombre=$(ps -o comm= -p "$pid" 2>/dev/null)
+  fi
+  printf '%s (PID %s)\n' "${nombre:-proceso desconocido}" "$pid"
+}
+
 iniciar() {
   vivo && { echo "Labcron LLM ya está corriendo en $URL"; return 0; }
+  local ocupado
+  ocupado=$(ocupante)
+  if [ -n "$ocupado" ]; then
+    echo "El puerto $PUERTO lo usa $ocupado. Labcron no lo cierra: cierra ese programa o elige otro puerto con LABCRON_URL=http://localhost:<puerto> en $CONFIG y vuelve a correr el instalador."
+    return 1
+  fi
   [ -f "$DIR/server/dist/index.js" ] && [ -f "$DIR/client/dist/index.html" ]     || { echo "El router o su panel no están compilados en $DIR. Corre: bash $DIR_SCRIPTS/labcron-llm.sh instalar"; return 1; }
-  buscar_node || { echo "Falta Node 20-24. Corre: bash $DIR_SCRIPTS/labcron-llm.sh instalar"; return 1; }
+  buscar_node || { echo "Falta el Node portátil del router. Corre: bash $DIR_SCRIPTS/labcron-llm.sh instalar"; return 1; }
+  fijar_puerto && recompilar_si_cambio_node || return 1
   echo "Arrancando Labcron LLM en $URL (registro: $LOG)..."
   if [ -n "$WIN" ]; then
     # Win32_Process.Create (WMI) crea un proceso sin heredar los handles de esta terminal: sigue vivo al cerrarla y
     # no deja colgado a quien llamó (Start-Process heredaba la tubería y el llamador esperaba para siempre).
-    local exe; exe=$(ls "$NODE_BIN/node.exe" 2>/dev/null || command -v node)
+    local exe="$NODE_BIN/node.exe"
     local cmdline="cmd.exe /c \"\"$(cygpath -w "$exe")\" dist\\index.js > \"$(cygpath -w "$LOG")\" 2> \"$(cygpath -w "$LOG.err")\"\""
     LABCRON_CMD=$cmdline LABCRON_CWD=$(cygpath -w "$DIR/server") powershell.exe -NoProfile -Command '
       $si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
@@ -93,12 +152,19 @@ iniciar() {
   echo "No respondió en 120 s. Mira $LOG y $LOG.err"; tail -5 "$LOG.err" 2>/dev/null; return 1
 }
 detener() {
-  if [ -n "$WIN" ]; then
-    powershell.exe -NoProfile -Command "Get-NetTCPConnection -LocalPort $PUERTO -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force }" 2>/dev/null
-  else
-    local p; p=$(lsof -ti "tcp:$PUERTO" -sTCP:LISTEN 2>/dev/null); [ -n "$p" ] && kill $p
+  local pid
+  pid=$(pids_puerto)
+  vivo local || { echo "No hay un router Labcron en $URL: no cierro nada."; return 0; }
+  if ! [[ "$pid" =~ ^[1-9][0-9]*$ ]] || [ "$pid" != "$(pids_puerto)" ]; then
+    echo "No pude identificar el proceso de Labcron en el puerto $PUERTO."
+    return 1
   fi
-  sleep 1; vivo && { echo "Sigue respondiendo en $URL"; return 1; } || echo "Labcron LLM detenido."
+  if [ -n "$WIN" ]; then
+    powershell.exe -NoProfile -Command "Stop-Process -Id $pid -Force -ErrorAction Stop" 2>/dev/null
+  else
+    kill "$pid"
+  fi
+  sleep 1; vivo local && { echo "Sigue respondiendo en $URL"; return 1; } || echo "Labcron LLM detenido."
 }
 abrir() {
   if [ -n "$WIN" ]; then cmd.exe //c start "" "$1"; elif command -v open >/dev/null; then open "$1"; else xdg-open "$1" >/dev/null 2>&1 & fi
@@ -120,28 +186,89 @@ guardar_clave() {
   echo "Clave guardada en $CONFIG"
 }
 
-configurar() { LABCRON_URL=$URL node_cualquiera "$DIR_SCRIPTS/configurar-agentes.js" "$DIR_SKILL"; }
+configurar() { LABCRON_URL=$URL node_cualquiera "$DIR_SCRIPTS/configurar-agentes.js" "$DIR_SKILL"; instalar_comando; }
 
+# Comando global "claude-labcron" (bash y Windows) en la carpeta de binarios globales de npm, que ya está en el PATH.
+instalar_comando() {
+  [ -f "$DIR_SCRIPTS/claude-labcron.sh" ] || return 0
+  local bin; bin=$(npm prefix -g 2>/dev/null) || return 0
+  [ -n "$WIN" ] || bin="$bin/bin"
+  [ -d "$bin" ] || return 0
+  printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$DIR_SCRIPTS/claude-labcron.sh" > "$bin/claude-labcron" && chmod +x "$bin/claude-labcron"
+  if [ -n "$WIN" ]; then
+    # bin\bash.exe de Git (no usr\bin\bash.exe): arma el PATH con las utilidades de Git aunque se llame desde cmd o PowerShell.
+    local gb; gb="$(cygpath -w /)\\bin\\bash.exe"
+    [ -f "$(cygpath -u "$gb")" ] || gb=$(cygpath -w "$(command -v bash)")
+    printf '@echo off\r\n"%s" "%s" %%*\r\n' "$gb" "$(cygpath -w "$DIR_SCRIPTS/claude-labcron.sh")" > "$bin/claude-labcron.cmd"
+  fi
+  echo "Comando claude-labcron instalado en $bin"
+}
+
+compilar() {
+  ( cd "$DIR" &&
+    { con_node npm ci --no-audit --no-fund --loglevel=error ||
+      { sleep 5; con_node npm ci --no-audit --no-fund --loglevel=error; }; } &&
+    con_node npm run build --silent ) > "$DIR/instalacion.log" 2>&1
+}
+
+poner_al_dia() {
+  local rama cambios fecha
+  git -C "$DIR" fetch -q origin main \
+    || { echo "No pude bajar la versión nueva del router (¿sin internet?)"; return 1; }
+  if rama=$(git -C "$DIR" branch --show-current) &&
+     cambios=$(git -C "$DIR" status --porcelain --untracked-files=no); then
+    if [ "$rama" = main ] && [ -z "$cambios" ] && git -C "$DIR" merge-base --is-ancestor HEAD origin/main; then
+      git -C "$DIR" merge -q --ff-only --no-overwrite-ignore origin/main && return 0
+    elif [ "${LABCRON_LLM_DESARROLLO:-}" = 1 ]; then
+      echo "La copia del router tiene cambios propios o se separó de GitHub; en modo desarrollo no la toco (LABCRON_LLM_DESARROLLO=1)."
+      return 1
+    elif fecha=$(date +%Y%m%d-%H%M%S) &&
+         { [ -z "$cambios" ] || git -C "$DIR" stash push -q -m "labcron: respaldo $fecha"; } &&
+         git -C "$DIR" branch -f "respaldo-$fecha" HEAD &&
+         git -C "$DIR" checkout -q --no-overwrite-ignore -B main origin/main; then
+      echo "La copia del router tenía cambios propios: quedaron en la rama respaldo-$fecha (y en git stash si había archivos modificados). La puse igual a GitHub."
+      return 0
+    fi
+  fi
+  echo "No pude poner el router al día con GitHub. Mira: git -C \"$DIR\" status"
+  return 1
+}
 
 instalar() {
   command -v git >/dev/null || { echo "Falta git"; return 1; }
   if [ -d "$DIR/.git" ]; then
     echo "Router ya clonado en $DIR"
+    poner_al_dia || return 1
   else
     echo "Clonando $REPO en $DIR..."
     git clone -q "$REPO" "$DIR" || { echo "No pude clonar $REPO. Si el repo es privado, pide acceso al dueño (o usa: gh auth login)."; return 1; }
   fi
-  buscar_node || { descargar_node && buscar_node; } || { echo "No pude conseguir Node 20-24"; return 1; }
-  echo "Node: $("$NODE_BIN/node" -v 2>/dev/null || "$NODE_BIN/node.exe" -v) ($NODE_BIN)"
+  buscar_node || { descargar_node && buscar_node; } || { echo "No pude conseguir el Node portátil del router"; return 1; }
+  echo "Node: $(con_node node -v) ($NODE_BIN)"
   if [ ! -f "$DIR/.env" ]; then
-    printf 'ENCRYPTION_KEY=%s\nPORT=%s\nHOST=127.0.0.1\n' "$(con_node node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')" "$PUERTO" > "$DIR/.env"
+    printf 'ENCRYPTION_KEY=%s\nPORT=%s\nHOST=127.0.0.1\n' "$(con_node node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')" "$PUERTO" > "$DIR/.env" || return 1
     chmod 600 "$DIR/.env" 2>/dev/null
     echo "Creado $DIR/.env (clave de cifrado propia; no la compartas ni la subas)"
+  else
+    fijar_puerto || return 1
   fi
-  echo "Instalando dependencias y compilando (unos minutos)..."
-  ( cd "$DIR" && con_node npm install --no-audit --no-fund --loglevel=error && con_node npm run build --silent ) > "$DIR/instalacion.log" 2>&1 \
-    || { echo "Falló la instalación o la compilación. Mira $DIR/instalacion.log"; tail -15 "$DIR/instalacion.log"; return 1; }
-  [ -f "$DIR/client/dist/index.html" ] || { echo "La compilación no generó el panel (client/dist). Mira $DIR/instalacion.log"; return 1; }
+  local commit
+  if [ -f "$DIR/node_modules/.labcron-compilado" ] &&
+     commit=$(git -C "$DIR" rev-parse HEAD) &&
+     [ "$(cat "$DIR/node_modules/.labcron-compilado")" = "$commit" ] &&
+     [ -f "$DIR/server/dist/index.js" ] && [ -f "$DIR/client/dist/index.html" ]; then
+    echo "El router ya está compilado en esta versión: no recompilo."
+  else
+    if vivo local; then
+      detener >/dev/null || { echo "No pude detener Labcron en $URL"; return 1; }
+    fi
+    echo "Instalando dependencias y compilando (unos minutos)..."
+    compilar \
+      || { echo "Falló la instalación o la compilación. Mira $DIR/instalacion.log"; tail -15 "$DIR/instalacion.log"; return 1; }
+    git -C "$DIR" rev-parse HEAD > "$DIR/node_modules/.labcron-compilado" || return 1
+    [ -f "$DIR/client/dist/index.html" ] || { echo "La compilación no generó el panel (client/dist). Mira $DIR/instalacion.log"; return 1; }
+  fi
+  recompilar_si_cambio_node || return 1
   if ! command -v opencode >/dev/null; then
     echo "Instalando OpenCode (npm i -g opencode-ai)..."
     if command -v npm >/dev/null; then npm i -g opencode-ai --loglevel=error; else con_node npm i -g opencode-ai --loglevel=error; fi \
@@ -149,26 +276,79 @@ instalar() {
   fi
   command -v opencode >/dev/null && configurar
   iniciar || return 1
-  cat <<EOF
+
+  local codigo=0 linea
+  linea=$(lista) || codigo=$?
+  case $codigo in
+    0) echo "Labcron LLM ya tiene tu clave: ${linea#Clave lista: } listos." ;;
+    1)
+    echo "$linea"
+    cat <<EOF
 
 Router instalado y corriendo. Falta lo que pide cuenta (una vez):
- 1. bash $DIR_SCRIPTS/labcron-llm.sh panel   → crea tu cuenta local (usuario y contraseña tuyos).
- 2. En Keys agrega keys GRATIS de proveedores (cada una suma su cuota al grupo):
-    Groq (console.groq.com/keys), Cerebras (cloud.cerebras.ai), Google AI Studio (aistudio.google.com/apikey),
-    OpenRouter (openrouter.ai/keys), Mistral (console.mistral.ai), NVIDIA (build.nvidia.com).
- 3. Copia la clave unificada (encabezado de Keys) y guárdala:
-    bash $DIR_SCRIPTS/labcron-llm.sh clave <clave>
- 4. Comprueba: bash $DIR_SCRIPTS/labcron-llm.sh prueba
+  1. bash $DIR_SCRIPTS/labcron-llm.sh panel   → crea tu cuenta local (usuario y contraseña tuyos).
+  2. En Keys agrega keys GRATIS de proveedores (cada una suma su cuota al grupo):
+     Groq (console.groq.com/keys), Cerebras (cloud.cerebras.ai), Google AI Studio (aistudio.google.com/apikey),
+     OpenRouter (openrouter.ai/keys), Mistral (console.mistral.ai), NVIDIA (build.nvidia.com).
+  3. Copia la clave unificada (encabezado de Keys) y guárdala:
+     bash $DIR_SCRIPTS/labcron-llm.sh clave <clave>
+  4. Comprueba: bash $DIR_SCRIPTS/labcron-llm.sh prueba
 EOF
+    ;;
+    2)
+    echo "$linea"
+    echo "Clave guardada; router apagado. Arranca el router con: bash $DIR_SCRIPTS/labcron-llm.sh iniciar" ;;
+    3)
+    echo "$linea"
+    cat <<EOF
+
+El router rechaza la clave guardada. Vuelve a copiarla:
+  1. bash $DIR_SCRIPTS/labcron-llm.sh panel   → crea tu cuenta local (usuario y contraseña tuyos).
+  2. En Keys agrega keys GRATIS de proveedores.
+  3. Copia la clave unificada y guárdala:
+     bash $DIR_SCRIPTS/labcron-llm.sh clave <clave>
+  4. Comprueba: bash $DIR_SCRIPTS/labcron-llm.sh prueba
+EOF
+    ;;
+    4)
+    echo "$linea"
+    echo "Clave válida pero sin keys de proveedores. Agrega keys en el panel (Keys): bash $DIR_SCRIPTS/labcron-llm.sh panel" ;;
+  esac
 }
 
 actualizar() {
   [ -d "$DIR/.git" ] || { echo "No está instalado en $DIR"; return 1; }
-  buscar_node || { echo "Falta Node 20-24: corre instalar"; return 1; }
-  git -C "$DIR" pull -q --ff-only || { echo "git pull falló (¿cambios locales?)"; return 1; }
-  ( cd "$DIR" && con_node npm install --no-audit --no-fund --loglevel=error && con_node npm run build --silent ) > "$DIR/instalacion.log" 2>&1 \
+  buscar_node || { descargar_node && buscar_node; } || { echo "No pude conseguir el Node portátil del router"; return 1; }
+  poner_al_dia || return 1
+  detener >/dev/null || { echo "No pude detener Labcron en $URL"; return 1; }
+  compilar \
     || { echo "Falló la compilación. Mira $DIR/instalacion.log"; return 1; }
-  detener >/dev/null; iniciar
+  git -C "$DIR" rev-parse HEAD > "$DIR/node_modules/.labcron-compilado" || return 1
+  recompilar_si_cambio_node || return 1
+  iniciar
+}
+
+lista() {
+  [ -z "$KEY" ] && { echo "Sin clave unificada"; return 1; }
+  if ! vivo; then
+    echo "Clave guardada; router apagado"
+    return 2
+  fi
+  local modelos n
+  modelos=$(curl -fsS -m 10 -H "Authorization: Bearer $KEY" "$URL/v1/models?available=true" 2>/dev/null)
+  if [ -z "$modelos" ]; then
+    echo "El router rechaza la clave guardada"
+    return 3
+  fi
+  n=$(printf '%s' "$modelos" | node_cualquiera -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log((JSON.parse(s).data||[]).filter(m=>!/^(auto|fusion)/.test(m.id)).length)}catch{console.log(0)}})')
+  n=${n:-0}
+  if [ "$n" -gt 0 ]; then
+    echo "Clave lista: $n modelos"
+    return 0
+  else
+    echo "Clave válida pero sin keys de proveedores"
+    return 4
+  fi
 }
 
 estado() {
@@ -179,7 +359,7 @@ estado() {
   [ -f "$DIR/server/dist/index.js" ] && ok "router instalado en $DIR" || no "router no instalado: bash $DIR_SCRIPTS/labcron-llm.sh instalar"
   command -v opencode >/dev/null && ok "OpenCode instalado" || no "OpenCode no está instalado: npm i -g opencode-ai"
   oc=$(ls "$HOME/.config/opencode/opencode.jsonc" "$HOME/.config/opencode/opencode.json" 2>/dev/null | head -1)
-  if [ -n "$oc" ] && grep -q '"labcron"' "$oc"; then ok "proveedor labcron en OpenCode"
+  if grep -qs '"labcron"' "$HOME/.config/opencode/opencode.jsonc" "$HOME/.config/opencode/opencode.json" 2>/dev/null; then ok "proveedor labcron en OpenCode"
   else no "OpenCode sin proveedor labcron: bash $DIR_SCRIPTS/labcron-llm.sh configurar"; fi
   vivo && ok "router responde" || no "router apagado: bash $DIR_SCRIPTS/labcron-llm.sh iniciar"
   if vivo; then
@@ -213,6 +393,7 @@ estado() {
 }
 
 case "${1:-}" in
+  lista) lista ;;
   instalar) instalar ;;
   iniciar) iniciar ;;
   detener) detener ;;
@@ -221,6 +402,7 @@ case "${1:-}" in
          echo "Abriendo $URL"; abrir "$URL/?v=$(date +%s)" ;;
   clave) guardar_clave "${2:-}" ;;
   configurar) configurar ;;
+  comando) instalar_comando ;;
   actualizar) actualizar ;;
   prueba) estado prueba ;;
   ""|estado) estado ;;
