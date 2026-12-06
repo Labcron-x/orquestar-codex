@@ -164,7 +164,9 @@ Documentos opcionales: vuelve a correr instalar.sh con --documentos (librerías 
 --libreoffice (lo mismo más LibreOffice, ~800 MB más, para pasar a PDF y recalcular fórmulas de Excel).
 Escribe: $orquestar-codex <lo que quieres hacer>
 EOF
-if [ "${LABCRON_OK:-0}" = 1 ]; then
+if [ "${LABCRON_SIN_PANEL:-}" = 1 ]; then
+  echo "El panel Labcron se abre al terminar el instalador: ahí completas cuenta, keys y clave."
+elif [ "${LABCRON_OK:-0}" = 1 ]; then
   cat <<EOF
 
 Router Labcron LLM corriendo en http://localhost:3001. Para activarlo (una vez):
