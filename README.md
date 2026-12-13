@@ -223,7 +223,7 @@ Por ahora no hay skills adicionales en el equipo. Para crear una: `orq nueva-ski
 | `agents/openai.yaml` | Metadatos de invocación para Codex CLI/app (`allow_implicit_invocation: false`) |
 | `scripts/orq.sh` | Entrada única para todos los comandos del orquestador (`orq`) |
 | `skills/<nombre>/` | Otras skills del equipo (se instalan con `orq instalar-skills`) |
-| `plantillas/skill/` | Esqueleto de una skill nueva (`orq nueva-skill`) |
+| `plantillas/skill/` | Esqueleto de una skill nueva (`orq nueva-skill`); va como `SKILL.md.plantilla` para que Codex no la cargue como skill |
 | `ORQUESTACION.md` | Referencia: agentes, modelos, scripts, tipos de tarea, documentos, problemas |
 | `agentes/*.sh` | Un adaptador por CLI (`agy`, `opencode`, `gemini-cli`, `labcron`) |
 | `scripts/` | `orq.sh`, scripts de agentes, fondo, esperar, resumen, consumo, limpiar y configuración |
